@@ -115,6 +115,19 @@ export interface SourceMapConsumer {
   ): NullableMappedPosition;
 
   /**
+   * Batch variant of `originalPositionFor`. Takes an iterable of the same
+   * `{ line, column, bias? }` arguments and returns a lazy iterator that
+   * yields one `NullableMappedPosition` per input, in input order. Each result
+   * is identical to what `originalPositionFor` would return for the same
+   * arguments, including bias handling. The iterator is consumable on demand
+   * (it does not buffer results) and lookups for repeated positions are cached
+   * for the lifetime of the consumer, then released by `destroy`.
+   */
+  originalPositionsFor(
+    generatedPositions: Iterable<Position & { bias?: number }>
+  ): IterableIterator<NullableMappedPosition>;
+
+  /**
    * Returns the generated line and column information for the original source,
    * line, and column positions provided. The only argument is an object with
    * the following properties:

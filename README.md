@@ -42,6 +42,7 @@ This is a library to generate and consume the source map format
     - [SourceMapConsumer.prototype.destroy()](#sourcemapconsumerprototypedestroy)
     - [SourceMapConsumer.prototype.computeColumnSpans()](#sourcemapconsumerprototypecomputecolumnspans)
     - [SourceMapConsumer.prototype.originalPositionFor(generatedPosition)](#sourcemapconsumerprototypeoriginalpositionforgeneratedposition)
+    - [SourceMapConsumer.prototype.originalPositionsFor(generatedPositions)](#sourcemapconsumerprototypeoriginalpositionsforgeneratedpositions)
     - [SourceMapConsumer.prototype.generatedPositionFor(originalPosition)](#sourcemapconsumerprototypegeneratedpositionfororiginalposition)
     - [SourceMapConsumer.prototype.allGeneratedPositionsFor(originalPosition)](#sourcemapconsumerprototypeallgeneratedpositionsfororiginalposition)
     - [SourceMapConsumer.prototype.hasContentsOfAllSources()](#sourcemapconsumerprototypehascontentsofallsources)
@@ -377,6 +378,37 @@ consumer.originalPositionFor({
 //   line: null,
 //   column: null,
 //   name: null }
+```
+
+#### SourceMapConsumer.prototype.originalPositionsFor(generatedPositions)
+
+The batch variant of `originalPositionFor`, for callers such as error
+aggregators that need to resolve very large numbers of generated positions
+against the same bundle. It takes any iterable of the same
+`{ line, column, bias? }` argument objects accepted by `originalPositionFor`
+and returns a lazy iterator that yields one result object per input, in input
+order. Every result is identical to what `originalPositionFor` would return
+for the same arguments, including the bias semantics, missing mappings and
+indexed (sectioned) source maps.
+
+Results are produced on demand and are never buffered, so peak memory does not
+grow with the number of queries, and iteration can be abandoned early by
+breaking out of the loop (or calling `return()` on the iterator). Repeated
+generated positions are resolved through a bounded, compact cache shared
+across calls on the same consumer, so a position that has been looked up once
+does not trigger another lookup. The cache is released when `destroy` is
+called.
+
+```js
+const positions = [
+  { line: 2, column: 10 },
+  { line: 2, column: 10, bias: SourceMapConsumer.LEAST_UPPER_BOUND },
+  { line: 99999999999999999, column: 999999999999999 },
+];
+
+for (const result of consumer.originalPositionsFor(positions)) {
+  // { source: 'foo.coffee', line: 2, column: 2, name: null }, ...
+}
 ```
 
 #### SourceMapConsumer.prototype.generatedPositionFor(originalPosition)
