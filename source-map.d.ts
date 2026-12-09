@@ -29,12 +29,147 @@ export interface RawIndexMap extends StartOfSourceMap {
 
 export interface RawSection {
   offset: Position;
-  map: RawSourceMap;
+  /**
+   * Inline source map for this section. Exactly one of `map` and `url` is
+   * present. `url` sections are only loaded when external section loading is
+   * explicitly enabled via `ExternalSectionOptions.loadExternalSections`.
+   */
+  map?: RawSourceMap | RawIndexMap;
+  /**
+   * URL of an external source map for this section, resolved relative to the
+   * source map URL / `baseURL` when external loading is enabled.
+   */
+  url?: string;
 }
 
 export interface Position {
   line: number;
   column: number;
+}
+
+/**
+ * Deterministic error codes for failures while loading external sections.
+ */
+export type ExternalSectionErrorCode =
+  | "SECTION_INVALID_URL"
+  | "SECTION_ORIGIN_DENIED"
+  | "SECTION_FETCH_FAILED"
+  | "SECTION_HTTP_ERROR"
+  | "SECTION_INVALID_JSON"
+  | "SECTION_INVALID_MAP"
+  | "SECTION_CIRCULAR_REFERENCE"
+  | "SECTION_NESTING_LIMIT"
+  | "SECTION_LOAD_ABORTED"
+  | "SECTION_LOAD_FAILED";
+
+/**
+ * A deterministic, section-annotated error for an external section failure.
+ */
+export declare class ExternalSectionError extends Error {
+  code: ExternalSectionErrorCode | string;
+  sectionIndex?: number;
+  sectionUrl?: string;
+  status?: number;
+  statusCode?: number;
+  chain?: string;
+  cause?: unknown;
+}
+
+export declare class ExternalSectionAbortError extends ExternalSectionError {
+  aborted: true;
+}
+
+/**
+ * Aggregate error for a strict load with one or more failing sections.
+ * `failures` are ordered by section index and each record carries the
+ * underlying error's details. The assembled (partially usable) consumer is
+ * attached as `consumer`/`partialConsumer`; the caller owns it and must call
+ * `destroy()`.
+ */
+export declare class ExternalSectionLoadError extends ExternalSectionError {
+  failures: SectionFailureRecord[];
+  errors: SectionFailureRecord[];
+  sectionErrors: SectionFailureRecord[];
+  consumer?: IndexedSourceMapConsumer;
+  partialConsumer?: IndexedSourceMapConsumer;
+}
+
+export interface SectionFailureRecord {
+  index: number;
+  url: string | null;
+  code: ExternalSectionErrorCode | string;
+  message: string;
+  error?: ExternalSectionError;
+  status?: number;
+  chain?: string;
+}
+
+/**
+ * Custom loader for external section maps. May return a parsed raw map, a JSON
+ * string, or a wrapper such as `{ text }`, `{ json }`, `{ map }`.
+ */
+export type ExternalSectionLoader = (
+  url: string,
+  context: {
+    signal?: AbortSignal;
+    index: number;
+    baseURL: string | null;
+    fetch?: typeof fetch;
+  }
+) =>
+  | Promise<RawSourceMap | RawIndexMap | string | object>
+  | RawSourceMap
+  | RawIndexMap
+  | string
+  | object;
+
+/**
+ * Options for explicitly enabling and controlling loading of `url` sections
+ * in indexed source maps. All keys are optional; the feature is disabled by
+ * default and pure inline maps keep their historical behavior.
+ */
+export interface ExternalSectionOptions {
+  /** Explicit opt-in. Accepted aliases include `externalSections`,
+   * `fetchExternalSections`, `loadUrlSections`, `urlSections`, ... */
+  loadExternalSections?: boolean;
+  /** Base URL for resolving relative section `url` values. Defaults to the
+   * `sourceMapUrl` constructor argument. */
+  baseURL?: string;
+  /** Maximum number of section requests in flight at once. Defaults to 8. */
+  concurrency?: number;
+  /** AbortSignal used to cancel the load; no new requests are started after
+   * abort and already-loaded consumers are released. */
+  signal?: AbortSignal;
+  /** Enforce same-origin for http(s) base URLs. Defaults to `true`. */
+  sameOriginOnly?: boolean;
+  /** When true, failed sections become empty placeholders and the consumer
+   * resolves with `sectionErrors` instead of rejecting. Defaults to false
+   * (strict: reject with `ExternalSectionLoadError`). */
+  allowSectionErrors?: boolean;
+  /** Policy string alternative to `allowSectionErrors`. */
+  errorPolicy?:
+    | "strict"
+    | "fail"
+    | "fail-fast"
+    | "collect"
+    | "partial"
+    | "best-effort"
+    | "tolerate";
+  /** Inject a custom section loader (e.g. for tests or non-HTTP transports). */
+  load?: ExternalSectionLoader;
+  /** Inject a custom `fetch` implementation for the default HTTP loader. */
+  fetch?: typeof fetch;
+  /** Called for every section failure (in section order). */
+  onSectionError?: (
+    error: ExternalSectionError,
+    meta: { index: number; url: string | null }
+  ) => void;
+  /** Internal: shared load context used by recursive indexed-map loads. */
+  __ctx?: unknown;
+  /** Internal: URL/path/cycle threading for recursive loads. */
+  __urlBase?: string;
+  __urlPath?: string[];
+  __objectPath?: object[];
 }
 
 export interface NullablePosition {
@@ -214,15 +349,29 @@ export interface SourceMapConsumerConstructor {
 
   new (
     rawSourceMap: RawSourceMap,
-    sourceMapUrl?: SourceMapUrl
+    sourceMapUrl?: SourceMapUrl,
+    options?: ExternalSectionOptions
   ): Promise<BasicSourceMapConsumer>;
   new (
     rawSourceMap: RawIndexMap,
-    sourceMapUrl?: SourceMapUrl
+    sourceMapUrl?: SourceMapUrl,
+    options?: ExternalSectionOptions
   ): Promise<IndexedSourceMapConsumer>;
   new (
     rawSourceMap: RawSourceMap | RawIndexMap | string,
-    sourceMapUrl?: SourceMapUrl
+    sourceMapUrl?: SourceMapUrl | ExternalSectionOptions,
+    options?: ExternalSectionOptions
+  ): Promise<BasicSourceMapConsumer | IndexedSourceMapConsumer>;
+
+  /**
+   * Explicitly construct a consumer with external `url` section loading
+   * enabled. Equivalent to `new SourceMapConsumer(map, url, {
+   * loadExternalSections: true, ...options })`.
+   */
+  loadExternalSections(
+    rawSourceMap: RawSourceMap | RawIndexMap | string,
+    sourceMapUrl?: SourceMapUrl | null,
+    options?: ExternalSectionOptions
   ): Promise<BasicSourceMapConsumer | IndexedSourceMapConsumer>;
 
   /**
@@ -280,10 +429,11 @@ export interface SourceMapConsumerConstructor {
    */
   with<T>(
     rawSourceMap: RawSourceMap | RawIndexMap | string,
-    sourceMapUrl: SourceMapUrl | null | undefined,
+    sourceMapUrl: SourceMapUrl | null | undefined | ExternalSectionOptions,
     callback: (
       consumer: BasicSourceMapConsumer | IndexedSourceMapConsumer
-    ) => Promise<T> | T
+    ) => Promise<T> | T,
+    options?: ExternalSectionOptions
   ): Promise<T>;
 }
 
@@ -314,15 +464,36 @@ export const BasicSourceMapConsumer: BasicSourceMapConsumerConstructor;
 
 export interface IndexedSourceMapConsumer extends SourceMapConsumer {
   sources: string[];
+  /**
+   * Deterministic errors for sections that failed to load/parse in resilient
+   * mode (`allowSectionErrors: true`). Empty when all sections loaded. In
+   * strict mode the same records are available on the rejected
+   * `ExternalSectionLoadError.failures` and on `error.consumer.sectionErrors`.
+   */
+  sectionErrors: ExternalSectionError[];
 }
 
 export interface IndexedSourceMapConsumerConstructor {
   prototype: IndexedSourceMapConsumer;
 
-  new (rawSourceMap: RawIndexMap | string): Promise<IndexedSourceMapConsumer>;
+  new (
+    rawSourceMap: RawIndexMap | string,
+    sourceMapUrl?: SourceMapUrl,
+    options?: ExternalSectionOptions
+  ): Promise<IndexedSourceMapConsumer>;
+  new (
+    rawSourceMap: RawIndexMap | string,
+    options?: ExternalSectionOptions
+  ): Promise<IndexedSourceMapConsumer>;
 }
 
 export const IndexedSourceMapConsumer: IndexedSourceMapConsumerConstructor;
+
+export {
+  ExternalSectionError,
+  ExternalSectionAbortError,
+  ExternalSectionLoadError,
+};
 
 export class SourceMapGenerator {
   constructor(startOfSourceMap?: StartOfSourceMap);

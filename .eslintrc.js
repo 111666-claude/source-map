@@ -14,6 +14,7 @@ module.exports = {
 
   globals: {
     fetch: false,
+    AbortController: false,
     WebAssembly: false,
   },
 

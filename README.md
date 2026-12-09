@@ -39,6 +39,7 @@ This is a library to generate and consume the source map format
     - [SourceMapConsumer.initialize(options)](#sourcemapconsumerinitializeoptions)
     - [new SourceMapConsumer(rawSourceMap)](#new-sourcemapconsumerrawsourcemap)
     - [SourceMapConsumer.with](#sourcemapconsumerwith)
+    - [Loading external sections of indexed source maps](#loading-external-sections-of-indexed-source-maps)
     - [SourceMapConsumer.prototype.destroy()](#sourcemapconsumerprototypedestroy)
     - [SourceMapConsumer.prototype.computeColumnSpans()](#sourcemapconsumerprototypecomputecolumnspans)
     - [SourceMapConsumer.prototype.originalPositionFor(generatedPosition)](#sourcemapconsumerprototypeoriginalpositionforgeneratedposition)
@@ -287,6 +288,67 @@ const xSquared = await SourceMapConsumer.with(
 // been destroyed. But you can use `xSquared`.
 console.log(xSquared);
 ```
+
+#### Loading external sections of indexed source maps
+
+An indexed source map (`sections` array) may reference each section's map with
+a `url` field instead of an inline `map`. Loading those external maps is
+**opt-in**: without the option below, a `url` section is rejected exactly as
+before and purely inline maps behave unchanged.
+
+Pass an options object as the third argument to the constructor (the second
+argument is still the URL of the index map, used both for resolving source
+URLs and as the base for relative section URLs):
+
+```js
+const consumer = await new SourceMapConsumer(
+  indexedMap,
+  "http://localhost:8080/maps/app.index.map",
+  {
+    loadExternalSections: true, // required opt-in
+    concurrency: 8, // at most 8 section requests in flight (default: 8)
+    signal: abortController.signal, // optional cancellation
+    sameOriginOnly: true, // block cross-origin section URLs (default for http(s) bases)
+  }
+);
+
+consumer.originalPositionFor({ line: 12, column: 3 });
+consumer.sources;
+consumer.sourceContentFor("src/foo.js");
+consumer.destroy();
+```
+
+Relative `url` values (for example `"shards/000.map"`) are resolved against
+the index map URL (or `options.baseURL`). The loaded sections participate in
+the same offset shifting and query APIs as inline sections, so results are
+identical to a fully inlined ("concatenated") reference map.
+
+The options bag also accepts:
+
+- `baseURL`: override the base used to resolve section `url`s.
+- `allowSectionErrors` (or `errorPolicy: "collect"`): resilient mode. Failed
+  sections become empty placeholders and the consumer resolves with
+  `consumer.sectionErrors`; inline and successfully loaded sections stay fully
+  queryable.
+- `load(url, context)` / `fetch`: inject a custom loader or `fetch`
+  implementation (useful for tests and non-HTTP transports). A loader may
+  return a parsed map, a JSON string, or `{ text }` / `{ json }` / `{ map }`.
+- `onSectionError(error, meta)`: observe each deterministic section failure.
+
+In the default strict policy, any failed section rejects the construction with
+an `ExternalSectionLoadError` whose `failures` array is ordered by section
+index and carries stable `code` values (`SECTION_HTTP_ERROR` with `status`,
+`SECTION_INVALID_JSON` for truncated/malformed JSON, `SECTION_ORIGIN_DENIED`,
+`SECTION_CIRCULAR_REFERENCE`, `SECTION_INVALID_URL`,
+`SECTION_FETCH_FAILED`, `SECTION_LOAD_ABORTED`). The assembled consumer is
+attached as `error.consumer` so the intact inline/good sections remain usable;
+call `error.consumer.destroy()` when done. Cancelling via `signal` rejects with
+an abort error, starts no further requests, and destroys every consumer already
+loaded.
+
+The error classes (`ExternalSectionError`, `ExternalSectionLoadError`,
+`ExternalSectionAbortError`) and the `ExternalSectionErrorCode` table are also
+exported from the package entry point.
 
 #### SourceMapConsumer.prototype.destroy()
 

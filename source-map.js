@@ -8,3 +8,12 @@ exports.SourceMapGenerator =
 exports.SourceMapConsumer =
   require("./lib/source-map-consumer").SourceMapConsumer;
 exports.SourceNode = require("./lib/source-node").SourceNode;
+
+exports.ExternalSectionError =
+  require("./lib/source-map-consumer").ExternalSectionError;
+exports.ExternalSectionAbortError =
+  require("./lib/source-map-consumer").ExternalSectionAbortError;
+exports.ExternalSectionLoadError =
+  require("./lib/source-map-consumer").ExternalSectionLoadError;
+exports.ExternalSectionErrorCode =
+  require("./lib/source-map-consumer").ExternalSectionErrorCode;
