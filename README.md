@@ -542,6 +542,13 @@ You may pass an object with the following properties:
   discretion, as a last resort. Even then, one should avoid using this flag when
   running tests, if possible.
 
+- `deterministic`: Optional. When `true`, enables the normalized deterministic
+  generation mode (see
+  [Deterministic (reproducible) output](#deterministic-reproducible-output)).
+  The aliases `canonical`, `normalized` and `reproducible` are accepted as
+  equivalent opt-in flags. Defaults to `false`, which preserves the historical
+  insertion-order output.
+
 ```js
 var generator = new sourceMap.SourceMapGenerator({
   file: "my-generated-javascript-file.js",
@@ -628,6 +635,65 @@ Renders the source map being generated to a string.
 generator.toString();
 // '{"version":3,"sources":["module-one.scm"],"names":[],"mappings":"...snip...","file":"my-generated-javascript-file.js","sourceRoot":"http://example.com/app/js/"}'
 ```
+
+#### Deterministic (reproducible) output
+
+When several mapping streams are merged in parallel, the same mathematical set
+of mappings can arrive in different addition orders. In the default mode the
+`sources` and `names` index tables (and therefore the VLQ bytes) reflect that
+arrival order, so two builds of the same mapping set produce different hashes.
+
+Opt into normalized deterministic generation with `deterministic: true`:
+
+```js
+var generator = new sourceMap.SourceMapGenerator({
+  file: "bundle.js",
+  sourceRoot: "/src/",
+  deterministic: true,
+});
+// ...add the same mapping set in any order, with any duplicate additions...
+generator.toString(); // byte-identical for the same mapping set
+```
+
+In this mode the generator canonicalizes its state when serializing:
+
+1. mappings are sorted by their complete tuple
+   (generated line/column, source, original line/column, name) with the same
+   total comparator the default serializer uses;
+2. exact duplicate mappings are collapsed;
+3. the `sources` and `names` tables are sorted lexicographically and their
+   indices are rewritten, so the index space is independent of the order in
+   which sources and names first appeared;
+4. `sourcesContent` is emitted in the canonical `sources` order.
+
+The decoded mapping set is identical to the non-deterministic map. The default
+behavior (no option) is unchanged and remains insertion-ordered.
+
+The same canonicalization is available without the constructor flag:
+
+```js
+// Per-call opt-in for one serialization:
+generator.toJSON({ deterministic: true });
+generator.toString({ deterministic: true });
+
+// Canonicalize the accumulated state in place (returns the generator), after
+// which the ordinary toJSON()/toString() output is already canonical:
+generator.normalize();
+```
+
+`normalize(options)` accepts an optional `{ signal }` (an `AbortSignal` or
+duck-typed `{ aborted }`); an already-aborted signal throws an
+`AbortError`-shaped error (`error.name === "AbortError"`,
+`error.code === "DETERMINISTIC_NORMALIZATION_ABORTED"`). The async
+`generator.normalizeAsync(options)` performs the same canonicalization with
+cooperative chunk checkpoints and rejects with that error when cancelled.
+
+The lower-level engine is also exported as `sourceMap.deterministic` (and as
+`normalizeMappings`, `canonicalizeSourceMapGenerator`,
+`serializeCanonicalMappings`, `normalizeDeterministicAsync` and
+`DeterministicNormalizationAbortError` from the package root), and via the
+`lib/deterministic` (alias `lib/normalize-mappings`,
+`lib/deterministic-mappings`, `lib/deterministic-source-map`) module.
 
 ### SourceNode
 

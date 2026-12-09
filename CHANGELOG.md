@@ -1,5 +1,20 @@
 # Change Log
 
+## Unreleased
+
+- Add an opt-in normalized deterministic generation mode to
+  `SourceMapGenerator` (`new SourceMapGenerator({ deterministic: true })`,
+  `toJSON({ deterministic: true })`, or `generator.normalize()`). In this mode
+  the mappings are sorted by their complete mathematical tuple, exact
+  duplicates are collapsed, and the `sources`/`names` tables are sorted
+  lexicographically with canonical indices, so the emitted map is byte-identical
+  for the same mapping set regardless of addition order, duplicate additions
+  and name arrival order. The default output behavior is unchanged. The mode
+  supports cooperative cancellation via an `AbortSignal`
+  (`normalizeAsync`, `serializeCanonicalMappingsAsync`), with an
+  `AbortError`-shaped `DeterministicNormalizationAbortError`. The canonical
+  normalization core is exported from `lib/deterministic` and the package root.
+
 ## 0.7.6
 
 - Bump package to 0.7.6 and remove `publishConfig` property in package.json ([801be934007c3ed0ef66c620641b1668e92c891d](https://github.com/mozilla/source-map/commit/801be934007c3ed0ef66c620641b1668e92c891d))

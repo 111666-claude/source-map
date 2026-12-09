@@ -10,6 +10,100 @@ export interface StartOfSourceMap {
   file?: string;
   sourceRoot?: string;
   skipValidation?: boolean;
+  /**
+   * Opt into normalized deterministic generation mode. When true,
+   * `toJSON()`/`toString()` emit byte-identical output for the same
+   * mathematical mapping set regardless of the order mappings, sources and
+   * names were added and regardless of duplicate additions. Defaults to
+   * false, preserving the historical insertion-order output. The aliases
+   * `canonical`, `normalized` and `reproducible` are accepted as equivalent
+   * opt-in flags at runtime.
+   */
+  deterministic?: boolean;
+  canonical?: boolean;
+  normalized?: boolean;
+  reproducible?: boolean;
+}
+
+/**
+ * Options for deterministic normalization/serialization.
+ */
+export interface DeterministicOptions {
+  /**
+   * An AbortSignal (or duck-typed `{ aborted: boolean }`) used to cancel
+   * normalization. Synchronous entry points check it around the sort/serial
+   * loops; async entry points also check between chunks.
+   */
+  signal?: { aborted: boolean } | AbortSignal;
+  /** Async chunk size (defaults to 200000 for normalization, 100000 for serialization). */
+  chunkSize?: number;
+  /** Set false to skip event-loop yields between async chunks. */
+  yieldBetweenChunks?: boolean;
+  onProgress?: (progress: {
+    phase: string;
+    processed?: number;
+    total?: number;
+    mappings?: number;
+    removedDuplicates?: number;
+    sources?: number;
+    names?: number;
+  }) => void;
+}
+
+/**
+ * Error thrown when deterministic normalization is cancelled. Its `name` is
+ * `"AbortError"` so standard abort-error checks recognize it.
+ */
+export declare class DeterministicNormalizationAbortError extends Error {
+  name: "AbortError";
+  code: "DETERMINISTIC_NORMALIZATION_ABORTED";
+  aborted: true;
+  constructor(message?: string);
+}
+
+export interface DeterministicApi {
+  compareCanonicalMappings(
+    a: {
+      generatedLine: number;
+      generatedColumn: number;
+      source: string | null;
+      originalLine: number | null;
+      originalColumn: number | null;
+      name: string | null;
+    },
+    b: Parameters<DeterministicApi["compareCanonicalMappings"]>[0]
+  ): number;
+  canonicalizeGenerator(
+    generator: SourceMapGenerator,
+    options?: DeterministicOptions
+  ): SourceMapGenerator;
+  normalizeMappings<
+    T extends SourceMapGenerator | Array<Record<string, unknown>>
+  >(target: T, options?: DeterministicOptions): T;
+  serializeCanonicalMappings(
+    generator: SourceMapGenerator,
+    options?: DeterministicOptions
+  ): string;
+  serializeCanonicalMappingsAsync(
+    generator: SourceMapGenerator,
+    options?: DeterministicOptions
+  ): Promise<string>;
+  normalizeDeterministicAsync(
+    generator: SourceMapGenerator,
+    options?: DeterministicOptions
+  ): Promise<SourceMapGenerator>;
+  toDeterministicJSON(
+    generator: SourceMapGenerator,
+    options?: DeterministicOptions
+  ): RawSourceMap;
+  toDeterministicString(
+    generator: SourceMapGenerator,
+    options?: DeterministicOptions
+  ): string;
+  DeterministicNormalizationAbortError: typeof DeterministicNormalizationAbortError;
+  DeterministicNormalizationErrorCode: {
+    ABORTED: "DETERMINISTIC_NORMALIZATION_ABORTED";
+  };
 }
 
 export interface RawSourceMap {
@@ -354,6 +448,34 @@ export class SourceMapGenerator {
   setSourceContent(sourceFile: string, sourceContent: string): void;
 
   /**
+   * Canonicalize the accumulated mappings, sources and names in place so that
+   * subsequent serialization is independent of insertion order, duplicates
+   * and name arrival order. Returns the generator for chaining.
+   */
+  normalize(options?: DeterministicOptions): SourceMapGenerator;
+
+  /**
+   * Async, cooperatively cancellable version of {@link normalize}. Rejects with
+   * a {@link DeterministicNormalizationAbortError} (name `"AbortError"`) when
+   * the signal is aborted.
+   */
+  normalizeAsync(
+    options?: DeterministicOptions
+  ): Promise<SourceMapGenerator>;
+
+  /**
+   * Return the canonical deterministic raw map object. Equivalent to
+   * `this.toJSON({ deterministic: true })`.
+   */
+  toDeterministicJSON(options?: DeterministicOptions): RawSourceMap;
+
+  /**
+   * Render the canonical deterministic map to a JSON string. Equivalent to
+   * `this.toString({ deterministic: true })`.
+   */
+  toDeterministicString(options?: DeterministicOptions): string;
+
+  /**
    * Applies the mappings of a sub-source-map for a specific source file to the
    * source map being generated. Each mapping to the supplied source file is
    * rewritten using the supplied source map. Note: The resolution for the
@@ -375,10 +497,41 @@ export class SourceMapGenerator {
     sourceMapPath?: string
   ): void;
 
-  toString(): string;
+  toString(options?: DeterministicOptions & { deterministic?: boolean }): string;
 
-  toJSON(): RawSourceMap;
+  toJSON(
+    options?: DeterministicOptions & { deterministic?: boolean }
+  ): RawSourceMap;
 }
+
+export declare const deterministic: DeterministicApi;
+export declare function normalizeMappings<
+  T extends SourceMapGenerator | Array<Record<string, unknown>>
+>(target: T, options?: DeterministicOptions): T;
+export declare function canonicalizeSourceMapGenerator(
+  generator: SourceMapGenerator,
+  options?: DeterministicOptions
+): SourceMapGenerator;
+export declare function normalizeDeterministicAsync(
+  generator: SourceMapGenerator,
+  options?: DeterministicOptions
+): Promise<SourceMapGenerator>;
+export declare function serializeCanonicalMappings(
+  generator: SourceMapGenerator,
+  options?: DeterministicOptions
+): string;
+export { DeterministicNormalizationAbortError };
+
+/**
+ * A SourceMapGenerator pre-configured with `deterministic: true`.
+ */
+export declare class DeterministicSourceMapGenerator extends SourceMapGenerator {
+  constructor(startOfSourceMap?: StartOfSourceMap);
+}
+
+export declare function createDeterministicSourceMapGenerator(
+  startOfSourceMap?: StartOfSourceMap
+): DeterministicSourceMapGenerator;
 
 export class SourceNode {
   children: SourceNode[];
